@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>📷 Fotos · Copihue v1.3</title>
+<title>📷 Fotos · Copihue v1.4</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -469,6 +469,31 @@ header {
 .btn-action.archivo:hover { border-color: var(--accent); }
 .btn-action:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* v1.4 — selector de modo: Foto normal / Flyer Copihue */
+.modo-row {
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 6px; margin-bottom: 10px;
+  background: var(--s2); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 4px;
+}
+.btn-modo {
+  padding: 9px 6px; border: 1.5px solid transparent; border-radius: 9px;
+  background: transparent; color: var(--muted);
+  font-family: 'Outfit', sans-serif; font-size: 0.8rem; font-weight: 700;
+  cursor: pointer; transition: all .15s;
+}
+.btn-modo:hover { color: var(--text); }
+.btn-modo.active { background: var(--accent-dim); border-color: var(--accent); color: var(--text); }
+.btn-modo.flyer.active { background: rgba(245,166,35,.14); border-color: var(--warn); color: var(--warn); }
+.modo-hint {
+  font-size: 0.7rem; color: var(--warn); line-height: 1.4;
+  margin: -4px 0 10px; padding: 6px 9px;
+  background: rgba(245,166,35,.08); border-radius: 7px;
+  border-left: 3px solid var(--warn); display: none;
+}
+.preview-label.flyer { color: var(--warn); }
+#fotosCanvas.flyer { border-color: var(--warn); }
+
 /* status */
 #fotosStatus {
   display: none;
@@ -694,7 +719,7 @@ header {
 <header>
   <div class="logo">📷 COPIHUE <em>· fotos</em></div>
   <div class="header-right">
-    <span class="ver-badge">v1.3</span>
+    <span class="ver-badge">v1.4</span>
     <div class="pill">
       <span id="countVis" class="num">–</span>/<span id="countTotal" class="num">–</span>
     </div>
@@ -772,6 +797,13 @@ header {
         <button class="btn-copy-nombre" id="btnCopyNombre" onclick="copiarNombre()">📋 Copiar</button>
       </div>
 
+      <!-- v1.4 — Modo de procesamiento -->
+      <div class="modo-row" id="modoRow">
+        <button class="btn-modo active" id="btnModoNormal" onclick="setModoFoto('normal')">📷 Foto normal</button>
+        <button class="btn-modo flyer"  id="btnModoFlyer"  onclick="setModoFoto('flyer')">🎨 Flyer Copihue</button>
+      </div>
+      <div class="modo-hint" id="modoHint">🎨 Modo flyer: subí el diseño terminado. Se publica tal cual, completo (sin recortar) y <strong>sin marca de agua</strong>.</div>
+
       <!-- Acciones -->
       <div class="action-row">
         <button class="btn-action internet" id="btnBuscarNet" onclick="buscarEnInternet()">
@@ -794,11 +826,11 @@ header {
 
       <!-- Preview -->
       <div id="fotosPreviewWrap">
-        <div class="preview-label">✅ Vista previa 400×400 · lista para publicar</div>
+        <div class="preview-label" id="previewLabel">✅ Vista previa 400×400 · lista para publicar</div>
         <div class="preview-row">
           <div class="canvas-wrap">
             <canvas id="fotosCanvas" width="400" height="400"></canvas>
-            <div class="canvas-dim">400 × 400 px</div>
+            <div class="canvas-dim" id="canvasDim">400 × 400 px</div>
           </div>
           <div class="preview-actions">
             <div class="fname-badge" id="fotosFilenameLabel">–</div>
@@ -877,6 +909,7 @@ let filtroActual  = 'ALMACEN';
 let productoActual = null;
 let listaFiltrada = [];   // lista actualmente visible (para navegación modal)
 let modalIdx      = -1;   // índice en listaFiltrada del producto abierto
+let modoFoto      = 'normal'; // v1.4 — 'normal' (marca de agua, como v1.3) | 'flyer' (diseño terminado, sin marca)
 
 // ═══════════════════════════════════════════
 // UTILS
@@ -1254,6 +1287,7 @@ function abrirEditor(id) {
   listaFiltrada = _listaFiltrada();
   const idx = listaFiltrada.findIndex(p => p.id === id);
   if (idx === -1) return;
+  modoFoto = 'normal';   // v1.4 — cada vez que se abre desde la grilla arranca en Foto normal
   _abrirEnIdx(idx);
   try { _modalPosGuardada(); } catch (e) {}   // v1.3 — donde lo dejaste la última vez (PC)
 }
@@ -1273,6 +1307,8 @@ function _abrirEnIdx(idx) {
   _resetPublishChecks();
   document.getElementById('btnBuscarNet').disabled = false;
   cancelarEditNombre();
+  _limpiarCanvasFoto();  // v1.4 — no arrastrar la imagen del producto anterior
+  _aplicarModoUI();      // v1.4
 
   // Datos
   document.getElementById('modalProdName').textContent  = p.name;
@@ -1469,6 +1505,59 @@ function _dibujarEnCanvas(img, canvas) {
   ctx.restore();
 }
 
+// ── v1.4 — MODO FLYER ──────────────────────────────────
+// Diseño terminado: CONTAIN sobre fondo blanco (nunca recorta), sin marca de agua, sin tocar nada del diseño.
+function _dibujarFlyerEnCanvas(img, canvas) {
+  const ctx = canvas.getContext('2d'), S = 400;
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  const scale = Math.min(S/iw, S/ih);
+  const dw = Math.round(iw*scale), dh = Math.round(ih*scale);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,S,S);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, iw, ih, Math.round((S-dw)/2), Math.round((S-dh)/2), dw, dh);
+}
+// Elige el procesamiento según el modo. En 'normal' es exactamente _dibujarEnCanvas de v1.3.
+function _dibujarSegunModo(img, canvas) {
+  if (modoFoto === 'flyer') _dibujarFlyerEnCanvas(img, canvas);
+  else _dibujarEnCanvas(img, canvas);
+}
+// Deja los dos canvas vacíos (transparentes): _canvasEsValido los rechaza → nada viejo puede publicarse
+function _limpiarCanvasFoto() {
+  ['fotosCanvas','fotosOffscreen'].forEach(id => {
+    const c = document.getElementById(id); if (c) c.getContext('2d').clearRect(0,0,c.width,c.height);
+  });
+}
+function _aplicarModoUI() {
+  const flyer = modoFoto === 'flyer';
+  document.getElementById('btnModoNormal').classList.toggle('active', !flyer);
+  document.getElementById('btnModoFlyer').classList.toggle('active', flyer);
+  document.getElementById('modoHint').style.display = flyer ? 'block' : 'none';
+  const lbl = document.getElementById('previewLabel');
+  lbl.textContent = flyer ? '🎨 MODO FLYER · sin marca de agua · diseño completo 400×400'
+                          : '✅ Vista previa 400×400 · lista para publicar';
+  lbl.classList.toggle('flyer', flyer);
+  document.getElementById('fotosCanvas').classList.toggle('flyer', flyer);
+  document.getElementById('canvasDim').textContent = flyer ? 'FLYER · 400 × 400' : '400 × 400 px';
+  const bn = document.getElementById('btnBuscarNet');
+  bn.style.display = flyer ? 'none' : '';
+  document.querySelector('.action-row').style.gridTemplateColumns = flyer ? '1fr' : '';
+}
+function setModoFoto(modo) {
+  if (modo !== 'normal' && modo !== 'flyer') return;
+  if (modo === modoFoto) return;
+  modoFoto = modo;
+  // Al cambiar de modo se descarta la vista previa anterior (hay que volver a cargar la imagen)
+  ['fotosGrid','fotosPreviewWrap','ghStatus','fotosStatus','publishChecks'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.style.display = 'none';
+  });
+  document.getElementById('ghStatus').className = '';
+  _resetPublishChecks();
+  _limpiarCanvasFoto();
+  _aplicarModoUI();
+  toast(modo === 'flyer' ? '🎨 Modo Flyer Copihue · sin marca de agua' : '📷 Modo Foto normal', modo === 'flyer' ? 'warn' : 'ok');
+}
+// ────────────────────────────────────────────────────────
+
 // Verifica que el canvas tenga contenido real (no negro ni vacío)
 function _canvasEsValido(canvas) {
   try {
@@ -1497,8 +1586,8 @@ function _previsualizar(src, cardEl) {
   if (cardEl) cardEl.classList.add('selected');
   const img = new Image(); img.crossOrigin='anonymous';
   img.onload = () => {
-    _dibujarEnCanvas(img, document.getElementById('fotosCanvas'));
-    _dibujarEnCanvas(img, document.getElementById('fotosOffscreen'));
+    _dibujarSegunModo(img, document.getElementById('fotosCanvas'));
+    _dibujarSegunModo(img, document.getElementById('fotosOffscreen'));
     document.getElementById('fotosFilenameLabel').textContent = productoActual.slug + '.jpg';
     document.getElementById('fotosPreviewWrap').style.display = 'block';
     document.getElementById('ghStatus').style.display = 'none';
@@ -1516,8 +1605,8 @@ function cargarDesdeArchivo(event) {
   reader.onload = e => {
     const img = new Image();
     img.onload = () => {
-      _dibujarEnCanvas(img,document.getElementById('fotosCanvas'));
-      _dibujarEnCanvas(img,document.getElementById('fotosOffscreen'));
+      _dibujarSegunModo(img,document.getElementById('fotosCanvas'));
+      _dibujarSegunModo(img,document.getElementById('fotosOffscreen'));
       document.getElementById('fotosFilenameLabel').textContent = productoActual.slug + '.jpg';
       document.getElementById('fotosGrid').style.display = 'none';
       document.getElementById('fotosPreviewWrap').style.display = 'block';
@@ -1831,7 +1920,7 @@ cargarProductos();
 </script>
 <!-- AVISO-VERSION — regla de oro: avisa «se actualizó a vX» y detecta versión nueva publicada (tocar = recargar de verdad) -->
 <script>
-/*AV*/var AV_PAG='fotos',AV_VER='1.3';
+/*AV*/var AV_PAG='fotos',AV_VER='1.4';
 (function () {
   var CLAVE = 'copihue_av_' + AV_PAG, ult = 0, aviso = null;
   function cartel(txt, color, alTocar, ms) {
