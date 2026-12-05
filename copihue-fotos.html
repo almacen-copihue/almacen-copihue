@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>📷 Fotos · Copihue v1.5</title>
+<title>📷 Fotos · Copihue v1.6</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -732,7 +732,7 @@ header {
 <header>
   <div class="logo">📷 COPIHUE <em>· fotos</em></div>
   <div class="header-right">
-    <span class="ver-badge">v1.5</span>
+    <span class="ver-badge">v1.6</span>
     <div class="pill">
       <span id="countVis" class="num">–</span>/<span id="countTotal" class="num">–</span>
     </div>
@@ -1883,6 +1883,7 @@ function _setGHStatus(msg, tipo) {
 async function _getSHA(url, token) {
   const res = await fetch(url, {
     method: 'GET',
+    cache: 'no-store',   // v1.6 — nunca usar una huella (SHA) guardada: al re-publicar enseguida daba "does not match"
     headers: {
       'Authorization': `token ${token}`,
       'Accept': 'application/vnd.github+json'
@@ -1896,20 +1897,25 @@ async function _getSHA(url, token) {
 
 async function _subirArchivoGitHub({ owner, repo, path, base64, token, branch, mensaje }) {
   const url = `https://api.github.com/repos/${owner}/${repo}/contents/${path}?ref=${branch}`;
-  const sha = await _getSHA(url, token);
-  const body = { message: mensaje, content: base64, branch };
-  if (sha) body.sha = sha;
-  const res = await fetch(
-    `https://api.github.com/repos/${owner}/${repo}/contents/${path}`,
-    {
-      method: 'PUT',
-      headers: { 'Authorization': `token ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }
-  );
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Error subiendo archivo');
-  return data;
+  // v1.6 — si GitHub dice que la huella no coincide (archivo recién cambiado), se pide de nuevo y se reintenta UNA vez
+  for (let intento = 1; intento <= 2; intento++) {
+    const sha = await _getSHA(url, token);
+    const body = { message: mensaje, content: base64, branch };
+    if (sha) body.sha = sha;
+    const res = await fetch(
+      `https://api.github.com/repos/${owner}/${repo}/contents/${path}`,
+      {
+        method: 'PUT',
+        headers: { 'Authorization': `token ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }
+    );
+    const data = await res.json();
+    if (res.ok) return data;
+    const conflicto = res.status === 409 || /does not match|sha/i.test(data.message || '');
+    if (intento === 1 && conflicto) { await new Promise(r => setTimeout(r, 1500)); continue; }
+    throw new Error(data.message || 'Error subiendo archivo');
+  }
 }
 // ────────────────────────────────────────────────────────
 
@@ -2095,7 +2101,7 @@ cargarProductos();
 </script>
 <!-- AVISO-VERSION — regla de oro: avisa «se actualizó a vX» y detecta versión nueva publicada (tocar = recargar de verdad) -->
 <script>
-/*AV*/var AV_PAG='fotos',AV_VER='1.5';
+/*AV*/var AV_PAG='fotos',AV_VER='1.6';
 (function () {
   var CLAVE = 'copihue_av_' + AV_PAG, ult = 0, aviso = null;
   function cartel(txt, color, alTocar, ms) {
